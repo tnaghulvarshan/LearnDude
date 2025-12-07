@@ -1,0 +1,15 @@
+const express = require('express');
+const router = express.Router();
+const authRoutes = require('../routes/authRoutes');
+const { signup, login } = require('../controllers/authController');
+
+
+// WRONG: router.post('/api/auth/signup', signup); 
+// CORRECT: Just use '/' or '/signup'
+router.post('/signup', signup);
+
+// WRONG: router.post('/api/auth/login', login);
+// CORRECT: Just use '/login'
+router.post('/login', login);
+
+module.exports = router;
