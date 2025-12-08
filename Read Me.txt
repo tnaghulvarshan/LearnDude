@@ -1,0 +1,217 @@
+TestBuddy - AI-Powered Learning Companion
+
+1. Project Overview
+
+TestBuddy is a full-stack educational web application designed to help students learn smarter, not harder. By leveraging the power of Google Gemini AI, the platform transforms static PDF study materials into interactive learning experiences. Users can upload textbooks or notes, receiving instant summaries, detailed study guides, and auto-generated quizzes to test their knowledge.
+
+2. Tech Stack
+
+Frontend (Client-Side)
+
+React.js: Component-based UI library.
+
+React Router: For seamless single-page navigation.
+
+Axios: For handling HTTP requests to the backend.
+
+Bootstrap 5: For responsive styling and layout.
+
+React Hot Toast: For interactive notifications (success/error messages).
+
+Backend (Server-Side)
+
+Node.js & Express.js: RESTful API architecture.
+
+MongoDB & Mongoose: NoSQL database for storing user data, documents, and quiz results.
+
+Multer: For handling file uploads (PDFs).
+
+PDF-Parse: For extracting raw text from uploaded documents.
+
+AI Integration
+
+Google Gemini API (gemini-2.0-flash): Used for natural language processing, summarization, and content generation.
+
+3. Key Features
+
+📂 1. Smart Document Management
+
+PDF Upload: Users can upload study materials (PDF format).
+
+Text Extraction: The system automatically reads and parses text from the document.
+
+Search & Filter: Users can search through their uploaded modules by name.
+
+🧠 2. AI Study Assistant
+
+Instant Summaries: Generates a concise 3-4 sentence overview of the document.
+
+Key Concepts: Extracts relevant keywords/tags for quick context.
+
+Exam-Style Notes: Converts raw text into structured "Cheat Sheets" suitable for exam preparation.
+
+Includes: Definitions, Key Logic/Steps, Advantages, Disadvantages, and Complexity/Applications.
+
+📝 3. Automated Quiz Generation
+
+Dynamic Question Creation: The AI generates 10-15 multiple-choice questions (MCQs) based on the document's specific content.
+
+Lazy Generation: Quizzes are generated on-demand (only when requested) and then cached in the database to save API costs.
+
+Explanations: Each question comes with a detailed explanation for the correct answer.
+
+📊 4. Learning Dashboard & Analytics
+
+Progress Tracking: Tracks which modules are completed and which are pending.
+
+Score History: Saves quiz results and calculates the user's Average Score.
+
+Study Streak: Gamification feature that tracks consecutive days of learning activity.
+
+Visual Stats: Displays comprehensive statistics (Total Tests, Perfect Scores, Study Time).
+
+4. Database Structure
+
+User Collection
+
+Stores user credentials (Name, Email, Hashed Password).
+
+Document Collection
+
+The core schema connecting files to learning data.
+
+Field
+
+Type
+
+Description
+
+user
+
+ObjectId
+
+Reference to the owner of the document.
+
+originalName
+
+String
+
+The original filename of the PDF.
+
+extractedText
+
+String
+
+Raw text extracted from the PDF (used for AI context).
+
+summary
+
+String
+
+AI-generated short summary.
+
+keywords
+
+Array
+
+List of key topics found.
+
+textPreview
+
+String
+
+Formatted "Cheat Sheet" content (HTML/Markdown style).
+
+quiz
+
+Array
+
+List of quiz objects (Question, Options, Answer, Explanation).
+
+quizScore
+
+Number
+
+The user's latest score percentage (0-100).
+
+createdAt
+
+Date
+
+Timestamp for sorting and streak calculation.
+
+5. API Endpoints
+
+Method
+
+Endpoint
+
+Description
+
+POST
+
+/api/users/login
+
+Authenticates user and returns JWT token.
+
+GET
+
+/api/docs
+
+Fetches all documents for the logged-in user.
+
+POST
+
+/api/docs/upload
+
+Uploads PDF, triggers AI analysis, saves Document.
+
+GET
+
+/api/docs/:id
+
+Fetches specific document details (Summary, Notes).
+
+GET
+
+/api/docs/:id/quiz
+
+Fetches existing quiz or triggers AI generation.
+
+POST
+
+/api/docs/:id/quiz/score
+
+Updates the score for a specific document.
+
+6. Challenges & Solutions
+
+🔴 Issue: AI Rate Limits (429 Too Many Requests)
+
+Problem: The Google Gemini Free Tier has strict request limits per minute. Rapid testing caused the app to crash.
+
+Solution: Implemented an Exponential Backoff Retry Strategy. If the API is busy, the server automatically waits (1s, 2s, 4s...) and retries the request up to 10 times before failing, ensuring reliability.
+
+🔴 Issue: Messy PDF Text
+
+Problem: PDFs often lack proper formatting, resulting in "squashed" text (e.g., "Thequickbrownfox").
+
+Solution:
+
+AI Formatting: Adjusted prompts to ask the AI to "Clean and Format" the text.
+
+Frontend Cleaning: Implemented regex-based text cleaning in the UI to insert spaces between lowercase and uppercase letters.
+
+🔴 Issue: Context Window Limits
+
+Problem: Large textbooks exceed the token limit for a single AI prompt.
+
+Solution: Limited input to the first 60,000 characters (approx. 15-20 pages), which captures the core introductory concepts sufficient for a unit test.
+
+7. Future Enhancements
+
+Chat with PDF: Add a chat interface to ask specific questions about the document.
+
+Flashcards: Auto-generate flashcards for revision.
+
+**Multi-File Support
