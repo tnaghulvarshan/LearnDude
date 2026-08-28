@@ -66,9 +66,9 @@ const Navbar = () => {
 
               {/* User Dropdown */}
               <div className="dropdown">
-                <a 
-                  href="#" 
-                  className="d-flex align-items-center text-decoration-none dropdown-toggle" 
+                <button 
+                  type="button"
+                  className="btn btn-link p-0 d-flex align-items-center text-decoration-none dropdown-toggle" 
                   id="dropdownUser1" 
                   data-bs-toggle="dropdown" 
                   aria-expanded="false"
@@ -80,7 +80,7 @@ const Navbar = () => {
                     {/* Show User Initials */}
                     {user.name ? user.name.substring(0,2).toUpperCase() : "U"}
                   </div>
-                </a>
+                </button>
                 
                 <ul className="dropdown-menu dropdown-menu-end text-small shadow" aria-labelledby="dropdownUser1">
                   <li><span className="dropdown-item-text fw-bold">Hi, {user.name}</span></li>

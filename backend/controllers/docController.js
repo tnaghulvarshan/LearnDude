@@ -1,145 +1,222 @@
-const Document = require('../models/Documents'); // Check if file is Document.js or Documents.js
-const { processDocument, generateQuiz } = require("../utils/aiService"); // <--- FIX 1: Import the correct function name
 const fs = require('fs');
+const Document = require('../models/Documents');
+const Conversation = require('../models/Conversation');
+const { processDocument, generateQuiz } = require('../utils/aiService');
+const { extractTextWithPages } = require('../services/textProcessingService');
+const { createChunks } = require('../services/chunkingService');
+const { generateBatchEmbeddings } = require('../services/embeddingService');
+const { storeChunks, deleteDocumentChunks } = require('../services/vectorStoreService');
 
 exports.uploadDocument = async (req, res) => {
+  let filePath = null;
   try {
-    // 1. Validation: Ensure file exists
+    // 1. Validation
     if (!req.file) {
-      return res.status(400).json({ message: "No file uploaded" });
+      return res.status(400).json({ message: 'No file uploaded' });
     }
 
-    // 2. Validation: Ensure User is logged in
-    // This handles the "User path required" error by checking both JWT standard (.id) and Mongo standard (._id)
     const userId = req.user.id || req.user._id;
     if (!userId) {
-      return res.status(401).json({ message: "User authentication failed. No ID found." });
+      return res.status(401).json({ message: 'User authentication failed' });
     }
 
-    // 3. Read File Buffer (Fix for Multer DiskStorage)
-    // Since Multer saved the file to 'uploads/', we must read it back to send to the AI.
-    const filePath = req.file.path;
-    const fileBuffer = fs.readFileSync(filePath); 
+    filePath = req.file.path;
+    const fileBuffer = fs.readFileSync(filePath);
 
-    // 4. AI Processing
-    // This sends the buffer to Gemini and waits for the summary/keywords
+    // 2. Extract Text with Page Boundaries
+    let extractionResult;
+    try {
+      extractionResult = await extractTextWithPages(fileBuffer);
+    } catch (extractErr) {
+      console.warn('[Upload] Page-aware extraction fallback:', extractErr.message);
+      extractionResult = {
+        fullText: '',
+        pages: [],
+        numPages: 1
+      };
+    }
+
+    // 3. AI Processing (Summary, Keywords, Cheat Sheet Notes)
     const aiResult = await processDocument(fileBuffer);
+    const extractedText = extractionResult.fullText || aiResult.extractedText || '';
 
-    // 5. Create Database Record
-   const newDoc = new Document({
-      user: userId, 
+    // 4. Create Initial Database Record
+    const newDoc = new Document({
+      user: userId,
       originalName: req.file.originalname,
       fileType: req.file.mimetype,
-      
-      extractedText: aiResult.extractedText,
+      pageCount: extractionResult.numPages || 1,
+      extractedText: extractedText,
       summary: aiResult.summary,
       keywords: aiResult.keywords,
-      // ADD THIS LINE:
-      // We save the clean preview. If AI didn't give one, we fallback to a slice of raw text.
-      textPreview: aiResult.textPreview || aiResult.extractedText.substring(0, 500)
+      textPreview: aiResult.textPreview || extractedText.substring(0, 500),
+      processingStatus: {
+        extraction: 'completed',
+        summary: 'completed',
+        embeddings: 'processing',
+        status: 'processing'
+      }
     });
 
-    // 6. Save to MongoDB
     await newDoc.save();
 
-    // 7. Cleanup (Optional but Recommended)
-    // Delete the file from the 'uploads/' folder since it's now in the database (or processed)
-    // If you want to keep the PDF on disk, remove this line.
+    // 5. Ingestion Pipeline: Semantic Chunking & Vector Embeddings
     try {
-        fs.unlinkSync(filePath);
-    } catch (cleanupErr) {
-        console.warn("Failed to delete temp file:", cleanupErr);
+      const pages = extractionResult.pages && extractionResult.pages.length > 0
+        ? extractionResult.pages
+        : [{ pageNumber: 1, text: extractedText }];
+
+      const rawChunks = createChunks({
+        userId,
+        documentId: newDoc._id,
+        pages,
+        originalName: req.file.originalname,
+        chunkTokenSize: parseInt(process.env.RAG_CHUNK_SIZE, 10) || 450,
+        overlapTokenSize: parseInt(process.env.RAG_CHUNK_OVERLAP, 10) || 70
+      });
+
+      if (rawChunks.length > 0) {
+        const chunksWithEmbeddings = await generateBatchEmbeddings(rawChunks);
+        const storedCount = await storeChunks({
+          userId,
+          documentId: newDoc._id,
+          chunksWithEmbeddings
+        });
+
+        newDoc.chunkCount = storedCount;
+        newDoc.processingStatus.embeddings = 'completed';
+        newDoc.processingStatus.status = 'completed';
+      } else {
+        newDoc.processingStatus.embeddings = 'completed';
+        newDoc.processingStatus.status = 'completed';
+      }
+
+      await newDoc.save();
+    } catch (ragErr) {
+      console.error('[Upload] RAG Indexing Warning (Document still saved):', ragErr.message);
+      newDoc.processingStatus.embeddings = 'failed';
+      newDoc.processingStatus.error = ragErr.message;
+      newDoc.processingStatus.status = 'completed';
+      await newDoc.save();
     }
 
-    // 8. Respond to Frontend
-    res.status(201).json(newDoc);
+    // 6. Cleanup temp file
+    try {
+      if (filePath && fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+      }
+    } catch (cleanupErr) {
+      console.warn('Failed to delete temp file:', cleanupErr);
+    }
 
+    // 7. Return complete document record
+    res.status(201).json(newDoc);
   } catch (error) {
-    console.error("Upload Controller Error:", error);
-    res.status(500).json({ message: "Server Error", error: error.message });
+    console.error('Upload Controller Error:', error);
+    if (filePath && fs.existsSync(filePath)) {
+      try { fs.unlinkSync(filePath); } catch (e) {}
+    }
+    res.status(500).json({ message: 'Server Error', error: error.message });
   }
 };
 
 exports.getAllDocuments = async (req, res) => {
   try {
-    const docs = await Document.find({ user: req.user.id }) // Make sure req.user.id is correct based on your auth middleware
-      .select('-extractedText') 
+    const userId = req.user.id || req.user._id;
+    const docs = await Document.find({ user: userId })
+      .select('-extractedText')
       .sort({ createdAt: -1 });
 
     res.json(docs);
   } catch (error) {
     console.error(error);
-    res.status(500).json({ message: "Failed to fetch documents" });
+    res.status(500).json({ message: 'Failed to fetch documents' });
   }
 };
 
 exports.getDocumentById = async (req, res) => {
   try {
-    const doc = await Document.findById(req.params.id);
-    
-    if (!doc) return res.status(404).json({ message: "Document not found" });
+    const userId = req.user.id || req.user._id;
+    const doc = await Document.findOne({ _id: req.params.id, user: userId });
 
-    // Security Check
-    if (doc.user.toString() !== req.user.id) {
-      return res.status(401).json({ message: "Not authorized" });
-    }
+    if (!doc) return res.status(404).json({ message: 'Document not found' });
 
     res.json(doc);
   } catch (error) {
     console.error(error);
-    res.status(500).json({ message: "Server Error" });
+    res.status(500).json({ message: 'Server Error' });
   }
 };
+
+exports.deleteDocument = async (req, res) => {
+  try {
+    const userId = req.user.id || req.user._id;
+    const documentId = req.params.id;
+
+    const doc = await Document.findOneAndDelete({ _id: documentId, user: userId });
+    if (!doc) {
+      return res.status(404).json({ message: 'Document not found or unauthorized' });
+    }
+
+    // Cascade delete vector chunks and chat history
+    await deleteDocumentChunks({ userId, documentId });
+    await Conversation.deleteMany({ userId, documentId });
+
+    res.status(200).json({
+      message: 'Document, vector chunks, and conversation history deleted successfully'
+    });
+  } catch (error) {
+    console.error('Delete Document Error:', error);
+    res.status(500).json({ message: 'Failed to delete document' });
+  }
+};
+
 exports.getDocumentQuiz = async (req, res) => {
   try {
-    const doc = await Document.findById(req.params.id);
-    if (!doc) return res.status(404).json({ message: "Document not found" });
+    const userId = req.user.id || req.user._id;
+    const doc = await Document.findOne({ _id: req.params.id, user: userId });
+    if (!doc) return res.status(404).json({ message: 'Document not found' });
 
     // 1. Check if quiz already exists in DB
     if (doc.quiz && doc.quiz.length > 0) {
-      console.log("Fetching existing quiz from DB");
       return res.json(doc.quiz);
     }
 
-    // 2. If not, generate it now (Lazy Generation)
-    console.log("Generating new quiz for:", doc.originalName);
-    
-    // Safety check: ensure we have text to work with
-    if (!doc.extractedText) {
-        return res.status(400).json({ message: "No text found in document to generate quiz." });
+    // 2. Lazy Generation
+    const contextText = doc.textPreview || doc.extractedText;
+    if (!contextText) {
+      return res.status(400).json({ message: 'No text found in document to generate quiz.' });
     }
 
-    const quizData = await generateQuiz(doc.extractedText);
-
+    const quizData = await generateQuiz(contextText);
     if (!quizData || quizData.length === 0) {
-      return res.status(500).json({ message: "AI failed to generate quiz." });
+      return res.status(500).json({ message: 'AI failed to generate quiz.' });
     }
 
-    // 3. Save to DB for next time
     doc.quiz = quizData;
     await doc.save();
 
     res.json(doc.quiz);
-
   } catch (error) {
-    console.error("Quiz Controller Error:", error);
-    res.status(500).json({ message: "Server Error" });
+    console.error('Quiz Controller Error:', error);
+    res.status(500).json({ message: 'Server Error' });
   }
 };
+
 exports.submitQuizScore = async (req, res) => {
   try {
-    const { score } = req.body; // Expecting score percentage (e.g., 85)
-    const doc = await Document.findById(req.params.id);
-    
-    if (!doc) return res.status(404).json({ message: "Document not found" });
+    const userId = req.user.id || req.user._id;
+    const { score } = req.body;
+    const doc = await Document.findOne({ _id: req.params.id, user: userId });
 
-    // Update the score
+    if (!doc) return res.status(404).json({ message: 'Document not found' });
+
     doc.quizScore = score;
     await doc.save();
 
-    res.status(200).json({ message: "Score saved", quizScore: doc.quizScore });
+    res.status(200).json({ message: 'Score saved', quizScore: doc.quizScore });
   } catch (error) {
-    console.error("Submit Score Error:", error);
-    res.status(500).json({ message: "Server Error" });
+    console.error('Submit Score Error:', error);
+    res.status(500).json({ message: 'Server Error' });
   }
 };

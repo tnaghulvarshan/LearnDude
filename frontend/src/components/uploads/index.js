@@ -7,6 +7,7 @@ const Upload = () => {
   const navigate = useNavigate();
   const [file, setFile] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [uploadStage, setUploadStage] = useState('');
   const [aiResult, setAiResult] = useState(null); 
 
   // Handle File Selection
@@ -15,25 +16,33 @@ const Upload = () => {
     if (selectedFile && selectedFile.type === 'application/pdf') {
       setFile(selectedFile);
     } else {
-      toast.error("Please select a valid PDF file");
+      toast.error("Please select a valid PDF file (.pdf)");
     }
   };
 
   // Handle Form Submit
   const handleUpload = async (e) => {
     e.preventDefault();
-    if (!file) return toast.error("Please select a file first!");
+    if (!file) return toast.error("Please select a PDF file first!");
 
     const formData = new FormData();
     formData.append('file', file); 
 
     setLoading(true);
-    const toastId = toast.loading("Uploading & Analyzing... This takes a few seconds.");
+    setUploadStage('Uploading PDF & Extracting Page Data...');
+    const toastId = toast.loading("Processing document with LearnDude RAG Engine...");
 
     try {
       const token = localStorage.getItem('token');
-      // Ensure this matches your actual backend port (usually 5000)
       const apiUrl = process.env.REACT_APP_API_URL || 'http://localhost:5000';
+
+      setTimeout(() => {
+        setUploadStage('Generating Exam Cheat Sheet & Summary with Gemini...');
+      }, 3000);
+
+      setTimeout(() => {
+        setUploadStage('Creating Semantic Chunks & Indexing Vector Embeddings...');
+      }, 7000);
 
       const response = await axios.post(`${apiUrl}/api/docs/upload`, formData, {
         headers: {
@@ -42,14 +51,13 @@ const Upload = () => {
         }
       });
 
-      // Success
-      toast.success("AI Analysis Complete!", { id: toastId });
-      setAiResult(response.data); // This object contains the _id we need
+      toast.success("Document Ingested & AI Tutor Prepared!", { id: toastId });
+      setAiResult(response.data);
       setLoading(false);
 
     } catch (error) {
       console.error(error);
-      toast.error(error.response?.data?.message || "Upload failed", { id: toastId });
+      toast.error(error.response?.data?.message || "Upload failed. Please check file format.", { id: toastId });
       setLoading(false);
     }
   };
@@ -60,81 +68,117 @@ const Upload = () => {
         <div className="col-md-8">
           
           {/* Upload Card */}
-          <div className="card border-0 shadow-sm p-4">
-            <h2 className="fw-bold text-center mb-4">Upload Study Material</h2>
+          <div className="card border-0 shadow-sm p-4 p-md-5 rounded-4">
+            <h2 className="fw-bold text-center mb-2">Upload Study Material</h2>
+            <p className="text-muted text-center mb-4">
+              LearnDude extracts text, builds structured cheat sheets, and indexes vectors for your AI Tutor.
+            </p>
             
             {!aiResult ? (
               // --- VIEW 1: UPLOAD FORM ---
               <form onSubmit={handleUpload}>
                 <div className="mb-4 text-center">
-                    <label 
-                        htmlFor="fileInput" 
-                        className="d-block p-5 border border-2 border-dashed rounded bg-light"
-                        style={{ cursor: 'pointer', borderStyle: 'dashed' }}
-                    >
-                        <i className="bi bi-cloud-arrow-up text-primary" style={{ fontSize: '3rem' }}></i>
-                        <h5 className="mt-3 fw-semibold">
-                            {file ? file.name : "Click to Upload PDF"}
-                        </h5>
-                        <p className="text-muted small mb-0">Max file size: 10MB</p>
-                    </label>
-                    <input 
-                        id="fileInput" 
-                        type="file" 
-                        accept=".pdf" 
-                        onChange={handleFileChange} 
-                        className="d-none" 
-                    />
+                  <label 
+                    htmlFor="fileInput" 
+                    className="d-block p-5 border border-2 border-dashed rounded-4 bg-light hover-shadow transition-all"
+                    style={{ cursor: 'pointer', borderStyle: 'dashed' }}
+                  >
+                    <i className="bi bi-cloud-arrow-up text-primary" style={{ fontSize: '3.5rem' }}></i>
+                    <h5 className="mt-3 fw-bold text-dark">
+                      {file ? file.name : "Click or Drag & Drop PDF here"}
+                    </h5>
+                    <p className="text-muted small mb-0">PDF files up to 25MB supported</p>
+                  </label>
+                  <input 
+                    id="fileInput" 
+                    type="file" 
+                    accept=".pdf" 
+                    onChange={handleFileChange} 
+                    className="d-none" 
+                  />
                 </div>
 
+                {loading && (
+                  <div className="mb-4 text-center p-3 bg-light rounded-3 border">
+                    <div className="spinner-border spinner-border-sm text-primary me-2" role="status"></div>
+                    <span className="fw-semibold text-dark small">{uploadStage}</span>
+                  </div>
+                )}
+
                 <div className="d-grid">
-                    <button 
-                        type="submit" 
-                        className="btn btn-dark py-2 fw-semibold" 
-                        disabled={loading || !file}
-                    >
-                        {loading ? (
-                            <>
-                                <span className="spinner-border spinner-border-sm me-2"></span>
-                                Analyzing with Gemini AI...
-                            </>
-                        ) : (
-                            "Start Analysis"
-                        )}
-                    </button>
+                  <button 
+                    type="submit" 
+                    className="btn btn-dark py-3 rounded-pill fw-semibold" 
+                    disabled={loading || !file}
+                  >
+                    {loading ? (
+                      <>
+                        <span className="spinner-border spinner-border-sm me-2"></span>
+                        Ingesting with RAG Pipeline...
+                      </>
+                    ) : (
+                      <>
+                        <i className="bi bi-cpu me-2"></i>
+                        Start AI Ingestion
+                      </>
+                    )}
+                  </button>
                 </div>
               </form>
             ) : (
               // --- VIEW 2: SUCCESS VIEW ---
               <div className="text-center animate__animated animate__fadeIn">
                 <div className="mb-3 text-success">
-                    <i className="bi bi-check-circle-fill" style={{ fontSize: '3rem' }}></i>
+                  <i className="bi bi-check-circle-fill" style={{ fontSize: '3.5rem' }}></i>
                 </div>
-                <h3 className="fw-bold">Analysis Complete!</h3>
-                <p className="text-muted">Your document has been processed.</p>
+                <h3 className="fw-bold">Ingestion Complete!</h3>
+                <p className="text-muted">
+                  Your document has been summarized, chunked, and indexed for semantic search.
+                </p>
                 
-                <div className="alert alert-light text-start border mt-4">
-                    <strong>AI Summary Preview:</strong>
-                    <p className="mt-2 mb-0 text-muted">
-                        {/* Show the first 150 characters of the summary */}
-                        {aiResult.summary 
-                            ? aiResult.summary.substring(0, 150) + "..." 
-                            : "Summary generated successfully."}
-                    </p>
+                {/* Stats row */}
+                <div className="row g-2 my-3 justify-content-center">
+                  <div className="col-4">
+                    <div className="p-2 border rounded-3 bg-light">
+                      <span className="text-muted small d-block">Pages</span>
+                      <strong className="text-dark fs-5">{aiResult.pageCount || 1}</strong>
+                    </div>
+                  </div>
+                  <div className="col-4">
+                    <div className="p-2 border rounded-3 bg-light">
+                      <span className="text-muted small d-block">RAG Chunks</span>
+                      <strong className="text-primary fs-5">{aiResult.chunkCount || 0}</strong>
+                    </div>
+                  </div>
+                  <div className="col-4">
+                    <div className="p-2 border rounded-3 bg-light">
+                      <span className="text-muted small d-block">AI Tutor</span>
+                      <strong className="text-success fs-5">Ready</strong>
+                    </div>
+                  </div>
                 </div>
 
-                <div className="d-flex justify-content-center gap-3 mt-4">
-                    <button onClick={() => navigate('/')} className="btn btn-outline-secondary">
-                        Go Home
-                    </button>
-                    
-                    {/* THIS BUTTON NOW NAVIGATES TO THE DOCUMENT VIEW */}
-                    <button 
-                        className="btn btn-primary"
-                        onClick={() => navigate(`/document/${aiResult._id}`)}
-                    >
-                        View Full Summary <i className="bi bi-arrow-right ms-2"></i>
-                    </button>
+                <div className="alert alert-light text-start border rounded-3 mt-4">
+                  <strong className="d-flex align-items-center gap-1 text-dark">
+                    <i className="bi bi-stars text-warning"></i> AI Summary Preview:
+                  </strong>
+                  <p className="mt-2 mb-0 text-muted small" style={{ lineHeight: '1.6' }}>
+                    {aiResult.summary 
+                      ? (aiResult.summary.length > 220 ? aiResult.summary.substring(0, 220) + "..." : aiResult.summary)
+                      : "Document processed and ready for study."}
+                  </p>
+                </div>
+
+                <div className="d-flex justify-content-center gap-3 mt-4 flex-wrap">
+                  <button onClick={() => navigate('/modules')} className="btn btn-outline-secondary rounded-pill px-4">
+                    All Modules
+                  </button>
+                  <button 
+                    className="btn btn-primary rounded-pill px-4"
+                    onClick={() => navigate(`/document/${aiResult._id}`)}
+                  >
+                    Open Document &amp; AI Tutor <i className="bi bi-arrow-right ms-2"></i>
+                  </button>
                 </div>
               </div>
             )}

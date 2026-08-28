@@ -23,6 +23,17 @@ const documentSchema = new mongoose.Schema({
   quizScore: { type: Number, default: null }, 
   // -----------------------
 
+  // --- RAG Status & Metadata ---
+  pageCount: { type: Number, default: 1 },
+  chunkCount: { type: Number, default: 0 },
+  processingStatus: {
+    extraction: { type: String, enum: ['pending', 'processing', 'completed', 'failed'], default: 'completed' },
+    summary: { type: String, enum: ['pending', 'processing', 'completed', 'failed'], default: 'completed' },
+    embeddings: { type: String, enum: ['pending', 'processing', 'completed', 'failed'], default: 'pending' },
+    status: { type: String, enum: ['pending', 'processing', 'completed', 'failed'], default: 'completed' },
+    error: { type: String, default: null }
+  },
+
   createdAt: { type: Date, default: Date.now }
 });
 
