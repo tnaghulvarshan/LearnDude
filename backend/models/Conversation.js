@@ -12,7 +12,7 @@ const messageSchema = new mongoose.Schema({
   },
   sources: [
     {
-      chunkId: { type: mongoose.Schema.Types.ObjectId, ref: 'DocumentChunk' },
+      chunkId: { type: String },
       chunkIndex: Number,
       pageNumber: Number,
       sectionTitle: String,

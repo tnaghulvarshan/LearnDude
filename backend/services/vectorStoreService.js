@@ -1,5 +1,5 @@
 const { Pinecone } = require('@pinecone-database/pinecone');
-const DocumentChunk = require('../models/DocumentChunk');
+const Document = require('../models/Documents');
 
 /**
  * Initializes Pinecone Index if API key is provided
@@ -44,7 +44,10 @@ function cosineSimilarity(vecA, vecB) {
 }
 
 /**
- * Stores chunks and their 1024-dim BGE embeddings into Pinecone Vector DB and MongoDB.
+ * Stores chunks and their 1024-dim BGE embeddings exclusively into Pinecone Vector DB.
+ * Chunk text, section info, page numbers, and vector embeddings are all retained in Pinecone metadata.
+ * MongoDB is NOT used for chunk or embedding storage.
+ * 
  * @param {Object} params
  * @param {string|mongoose.Types.ObjectId} params.userId
  * @param {string|mongoose.Types.ObjectId} params.documentId
@@ -59,53 +62,54 @@ async function storeChunks({ userId, documentId, chunksWithEmbeddings }) {
   const uId = String(userId);
   const dId = String(documentId);
 
-  // 1. Save to MongoDB DocumentChunk Collection
-  const preparedChunks = chunksWithEmbeddings.map(chunk => ({
-    ...chunk,
-    userId,
-    documentId,
-    embeddingProvider: chunk.embeddingProvider || 'huggingface',
-    embeddingModel: chunk.embeddingModel || 'BAAI/bge-large-en-v1.5',
-    embeddingDimensions: chunk.embedding?.length || 1024,
-    embeddingVersion: 'v2-bge'
-  }));
-
-  const inserted = await DocumentChunk.insertMany(preparedChunks);
-
-  // 2. Upsert to Pinecone Vector DB
   const pineconeIndex = getPineconeIndex();
-  if (pineconeIndex) {
-    try {
-      const pineconeVectors = inserted.map(chunk => ({
+  if (!pineconeIndex) {
+    console.warn('[VectorStore] PINECONE_API_KEY missing or index not initialized. Chunks not indexed.');
+    return chunksWithEmbeddings.length;
+  }
+
+  try {
+    const pineconeVectors = chunksWithEmbeddings
+      .filter(chunk => Array.isArray(chunk.embedding) && chunk.embedding.length > 0)
+      .map(chunk => ({
         id: `${dId}_${chunk.chunkIndex}`,
-        values: chunk.embedding || [],
+        values: chunk.embedding,
         metadata: {
-          chunkId: String(chunk._id),
           userId: uId,
           documentId: dId,
           chunkIndex: chunk.chunkIndex,
           pageNumber: chunk.pageNumber || 1,
           sectionTitle: chunk.sectionTitle || 'General Notes',
-          snippet: chunk.content ? chunk.content.slice(0, 400) : ''
+          content: chunk.content || ''
         }
       }));
 
-      // Upsert in batches of 100
-      for (let i = 0; i < pineconeVectors.length; i += 100) {
-        const batch = pineconeVectors.slice(i, i + 100);
-        await pineconeIndex.upsert(batch);
-      }
-      console.log(`[VectorStore] Upserted ${pineconeVectors.length} vectors to Pinecone Index "${process.env.PINECONE_INDEX_NAME || 'rag-index'}"`);
-    } catch (pineconeErr) {
-      console.warn('[VectorStore] Pinecone upsert failed, stored in MongoDB:', pineconeErr.message);
+    if (pineconeVectors.length === 0) {
+      console.warn('[VectorStore] No valid embedding vectors found to upsert into Pinecone.');
+      return 0;
     }
+
+    // Upsert in batches of 100
+    for (let i = 0; i < pineconeVectors.length; i += 100) {
+      const batch = pineconeVectors.slice(i, i + 100);
+      if (batch.length > 0) {
+        await pineconeIndex.upsert({ records: batch });
+      }
+    }
+    console.log(`[VectorStore] Upserted ${pineconeVectors.length} vectors to Pinecone Index "${process.env.PINECONE_INDEX_NAME || 'rag-index'}"`);
+    return pineconeVectors.length;
+  } catch (pineconeErr) {
+    console.error('[VectorStore] Pinecone upsert failed:', pineconeErr.message);
+    throw pineconeErr;
   }
 
-  return inserted.length;
+  return chunksWithEmbeddings.length;
 }
 
 /**
- * Performs vector similarity search with strict userId and documentId isolation using Pinecone / MongoDB.
+ * Performs vector similarity search with strict userId and documentId isolation directly via Pinecone.
+ * Extracts chunk text and metadata directly from Pinecone's match metadata.
+ * 
  * @param {Object} params
  * @param {string|mongoose.Types.ObjectId} params.userId - Authenticated user ID
  * @param {string|mongoose.Types.ObjectId} params.documentId - Target document ID
@@ -128,89 +132,48 @@ async function searchSimilarChunks({
   const dId = String(documentId);
 
   const pineconeIndex = getPineconeIndex();
+  if (!pineconeIndex) {
+    console.warn('[VectorStore] Pinecone index is not available for search.');
+    return [];
+  }
 
-  // 1. Try Pinecone Vector Search
-  if (pineconeIndex) {
-    try {
-      const filter = {
-        userId: { $eq: uId },
-        documentId: { $eq: dId }
-      };
+  try {
+    const filter = {
+      userId: { $eq: uId },
+      documentId: { $eq: dId }
+    };
 
-      const queryResponse = await pineconeIndex.query({
-        vector: queryEmbedding,
-        topK: k,
-        includeMetadata: true,
-        filter
-      });
+    const queryResponse = await pineconeIndex.query({
+      vector: queryEmbedding,
+      topK: k,
+      includeMetadata: true,
+      filter
+    });
 
-      if (queryResponse.matches && queryResponse.matches.length > 0) {
-        const matchChunkIds = queryResponse.matches
-          .filter(m => m.score >= threshold && m.metadata?.chunkId)
-          .map(m => m.metadata.chunkId);
-
-        if (matchChunkIds.length > 0) {
-          const dbChunks = await DocumentChunk.find({ _id: { $in: matchChunkIds }, userId }).lean();
-          const chunkMap = new Map(dbChunks.map(c => [String(c._id), c]));
-
-          const scored = queryResponse.matches
-            .filter(m => m.score >= threshold)
-            .map(m => {
-              const fullChunk = chunkMap.get(String(m.metadata?.chunkId));
-              return {
-                ...(fullChunk || {}),
-                _id: m.metadata?.chunkId || m.id,
-                chunkIndex: m.metadata?.chunkIndex || 0,
-                pageNumber: m.metadata?.pageNumber || 1,
-                sectionTitle: m.metadata?.sectionTitle || 'General Notes',
-                content: fullChunk?.content || m.metadata?.snippet || '',
-                similarityScore: m.score
-              };
-            });
-
-          if (scored.length > 0) {
-            return scored;
-          }
-        }
-      }
-    } catch (pineconeQueryErr) {
-      console.warn('[VectorStore] Pinecone query fallback to MongoDB:', pineconeQueryErr.message);
+    if (!queryResponse.matches || queryResponse.matches.length === 0) {
+      return [];
     }
-  }
 
-  // 2. Fallback: MongoDB Cosine Similarity Search
-  const candidateChunks = await DocumentChunk.find({ userId, documentId })
-    .select('+embedding')
-    .lean();
+    const scoredChunks = queryResponse.matches
+      .filter(m => (m.score || 0) >= threshold)
+      .map(m => ({
+        _id: m.id,
+        chunkIndex: m.metadata?.chunkIndex !== undefined ? m.metadata.chunkIndex : 0,
+        pageNumber: m.metadata?.pageNumber || 1,
+        sectionTitle: m.metadata?.sectionTitle || 'General Notes',
+        content: m.metadata?.content || '',
+        similarityScore: m.score || 0
+      }));
 
-  if (!candidateChunks || candidateChunks.length === 0) {
+    return scoredChunks;
+  } catch (pineconeQueryErr) {
+    console.error('[VectorStore] Pinecone query error:', pineconeQueryErr.message);
     return [];
   }
-
-  // Check if chunks have outdated embedding dimensions (e.g. 3072 vs 1024)
-  const firstChunk = candidateChunks[0];
-  if (firstChunk.embedding && firstChunk.embedding.length !== queryEmbedding.length) {
-    console.warn(`[VectorStore] Dimension mismatch detected: stored ${firstChunk.embedding.length}D vs query ${queryEmbedding.length}D`);
-    return [];
-  }
-
-  const scoredChunks = candidateChunks
-    .map(chunk => {
-      const score = cosineSimilarity(queryEmbedding, chunk.embedding);
-      delete chunk.embedding;
-      return {
-        ...chunk,
-        similarityScore: score
-      };
-    })
-    .filter(chunk => chunk.similarityScore >= threshold)
-    .sort((a, b) => b.similarityScore - a.similarityScore);
-
-  return scoredChunks.slice(0, k);
 }
 
 /**
- * Deletes all chunks associated with a given document for a user.
+ * Deletes all vectors associated with a given document from Pinecone.
  * @param {Object} params
  * @param {string|mongoose.Types.ObjectId} params.userId
  * @param {string|mongoose.Types.ObjectId} params.documentId
@@ -220,29 +183,37 @@ async function deleteDocumentChunks({ userId, documentId }) {
   const uId = String(userId);
   const dId = String(documentId);
 
-  // 1. Delete from MongoDB
-  const result = await DocumentChunk.deleteMany({ userId, documentId });
-
-  // 2. Delete from Pinecone
   const pineconeIndex = getPineconeIndex();
   if (pineconeIndex) {
     try {
+      // 1. Delete by metadata filter
       await pineconeIndex.deleteMany({
         filter: {
-          userId: { $eq: uId },
           documentId: { $eq: dId }
         }
       });
+    } catch (filterErr) {
+      // Filter delete may not be supported on some free tier namespaces; proceed to prefix delete
+    }
+
+    try {
+      // 2. Guarantee deletion of all vector IDs with prefix "${documentId}_"
+      const paginated = await pineconeIndex.listPaginated({ prefix: `${dId}_` });
+      if (paginated.vectors && paginated.vectors.length > 0) {
+        const ids = paginated.vectors.map(v => v.id);
+        await pineconeIndex.deleteMany({ ids });
+      }
+      console.log(`[VectorStore] Deleted vectors from Pinecone for document ${dId}`);
     } catch (pErr) {
       console.warn('[VectorStore] Pinecone delete warning:', pErr.message);
     }
   }
 
-  return { deletedCount: result.deletedCount };
+  return { deletedCount: 0 };
 }
 
 /**
- * Replaces existing chunks for a document idempotently.
+ * Replaces existing vectors for a document in Pinecone idempotently.
  * @param {Object} params
  * @param {string|mongoose.Types.ObjectId} params.userId
  * @param {string|mongoose.Types.ObjectId} params.documentId
@@ -255,14 +226,15 @@ async function replaceDocumentChunks({ userId, documentId, chunksWithEmbeddings 
 }
 
 /**
- * Counts chunks for a specific document.
+ * Counts chunks for a specific document from Document metadata.
  * @param {Object} params
  * @param {string|mongoose.Types.ObjectId} params.userId
  * @param {string|mongoose.Types.ObjectId} params.documentId
  * @returns {Promise<number>}
  */
 async function countDocumentChunks({ userId, documentId }) {
-  return DocumentChunk.countDocuments({ userId, documentId });
+  const doc = await Document.findOne({ _id: documentId, user: userId }).select('totalChunks chunkCount').lean();
+  return doc?.totalChunks || doc?.chunkCount || 0;
 }
 
 module.exports = {

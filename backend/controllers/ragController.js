@@ -131,6 +131,7 @@ exports.reindexDocument = async (req, res) => {
       chunksWithEmbeddings
     });
 
+    doc.totalChunks = count;
     doc.chunkCount = count;
     doc.processingStatus.embeddings = 'completed';
     doc.processingStatus.status = 'completed';
@@ -138,7 +139,8 @@ exports.reindexDocument = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      message: `Document re-indexed successfully with ${count} BGE 1024-dim chunks in Pinecone/MongoDB`,
+      message: `Document re-indexed successfully with ${count} BGE 1024-dim chunks in Pinecone Vector DB`,
+      totalChunks: count,
       chunkCount: count
     });
   } catch (error) {

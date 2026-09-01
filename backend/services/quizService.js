@@ -1,5 +1,4 @@
 const Document = require('../models/Documents');
-const DocumentChunk = require('../models/DocumentChunk');
 const { generateQueryEmbedding } = require('./embeddingService');
 const { searchSimilarChunks } = require('./vectorStoreService');
 const { generateChatCompletion } = require('./providers/chatProvider');
@@ -63,26 +62,23 @@ async function generateTargetedQuiz({
   const count = Math.max(3, Math.min(15, parseInt(questionCount, 10) || 10));
   let contextChunks = [];
 
-  // 1. If topic specified, retrieve most relevant chunks via BGE vector search
+  // 1. If topic specified, retrieve most relevant chunks via BGE vector search from Pinecone
   if (topic && topic.trim()) {
-    const queryEmbedding = await generateQueryEmbedding(topic.trim());
-    contextChunks = await searchSimilarChunks({
-      userId,
-      documentId,
-      queryEmbedding,
-      topK: 6,
-      minScore: 0.20
-    });
+    try {
+      const queryEmbedding = await generateQueryEmbedding(topic.trim());
+      contextChunks = await searchSimilarChunks({
+        userId,
+        documentId,
+        queryEmbedding,
+        topK: 6,
+        minScore: 0.20
+      });
+    } catch (searchErr) {
+      console.warn('[QuizService] Pinecone topic search fallback:', searchErr.message);
+    }
   }
 
-  // 2. If no topic or insufficient topic chunks, sample chunks across the document
-  if (!contextChunks || contextChunks.length === 0) {
-    contextChunks = await DocumentChunk.find({ userId, documentId })
-      .limit(8)
-      .lean();
-  }
-
-  // 3. Fallback to document extracted text or preview if chunks not yet generated
+  // 2. Build context text from retrieved Pinecone chunks or document text
   let contextText = '';
   if (contextChunks && contextChunks.length > 0) {
     contextText = contextChunks

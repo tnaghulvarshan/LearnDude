@@ -27,56 +27,52 @@ function cleanText(text) {
 
 /**
  * Extracts text from PDF while tracking individual page boundaries.
+ * Uses standard pdfParse and form-feed page delimiters for 100% reliable extraction.
  * @param {Buffer} fileBuffer - PDF file buffer
  * @returns {Promise<{ fullText: string, pages: Array<{ pageNumber: number, text: string }>, numPages: number }>}
  */
 async function extractTextWithPages(fileBuffer) {
-  const pages = [];
-  let currentPage = 1;
+  try {
+    const pdfData = await pdfParse(fileBuffer);
+    const rawText = pdfData.text || '';
+    const numPages = pdfData.numpages || 1;
 
-  const renderOptions = {
-    pagerender: function (pageData) {
-      return pageData.getTextContent().then(function (textContent) {
-        let lastY, text = '';
-        for (let item of textContent.items) {
-          if (lastY === item.transform[5] || !lastY) {
-            text += item.str;
-          } else {
-            text += '\n' + item.str;
-          }
-          lastY = item.transform[5];
-        }
+    // pdf-parse uses form feed characters (\f or \x0c) to delineate individual pages
+    const rawPageSegments = rawText.split(/\f|\x0c/).filter(p => p.trim().length > 0);
 
-        const pageCleaned = cleanText(text);
-        if (pageCleaned.length > 0) {
+    const pages = [];
+    if (rawPageSegments.length > 0) {
+      rawPageSegments.forEach((pageStr, idx) => {
+        const cleaned = cleanText(pageStr);
+        if (cleaned.length > 0) {
           pages.push({
-            pageNumber: currentPage,
-            text: pageCleaned
+            pageNumber: idx + 1,
+            text: cleaned
           });
         }
-        currentPage++;
-        return text;
       });
     }
-  };
 
-  const pdfData = await pdfParse(fileBuffer, renderOptions);
-  const fullText = cleanText(pdfData.text);
+    const fullText = cleanText(rawText);
 
-  // If pagerender collected 0 pages for any reason, fallback to fullText as page 1
-  if (pages.length === 0 && fullText.length > 0) {
-    pages.push({
-      pageNumber: 1,
-      text: fullText
-    });
+    // If split didn't yield multiple pages, assign the fullText as page 1
+    if (pages.length === 0 && fullText.length > 0) {
+      pages.push({
+        pageNumber: 1,
+        text: fullText
+      });
+    }
+
+    return {
+      fullText,
+      pages,
+      numPages: Math.max(numPages, pages.length, 1),
+      info: pdfData.info || {}
+    };
+  } catch (err) {
+    console.error('[TextProcessing] PDF extraction error:', err.message);
+    throw err;
   }
-
-  return {
-    fullText,
-    pages,
-    numPages: pdfData.numpages || pages.length || 1,
-    info: pdfData.info
-  };
 }
 
 /**

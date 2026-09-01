@@ -1,20 +1,35 @@
 const jwt = require('jsonwebtoken');
 
 const verifyToken = (req, res, next) => {
-  const token = req.header('Authorization');
+  const authHeader = req.header('Authorization');
 
-  if (!token) return res.status(401).json({ message: 'Access Denied' });
+  if (!authHeader) {
+    return res.status(401).json({ message: 'Access Denied: Please log in to continue.' });
+  }
+
+  // Remove "Bearer " prefix if present (case-insensitive)
+  let tokenString = authHeader;
+  if (tokenString.toLowerCase().startsWith('bearer ')) {
+    tokenString = tokenString.slice(7).trim();
+  } else {
+    tokenString = tokenString.trim();
+  }
+
+  // Check for literal 'null', 'undefined', or empty string from localStorage
+  if (!tokenString || tokenString === 'null' || tokenString === 'undefined') {
+    return res.status(401).json({ message: 'Access Denied: Please log in to continue.' });
+  }
 
   try {
-    // Remove "Bearer " if it's sent in the header string
-    const tokenString = token.startsWith("Bearer ") ? token.slice(7, token.length) : token;
-    
     const verified = jwt.verify(tokenString, process.env.JWT_SECRET);
     req.user = verified; // Attach user info (id) to the request
     next();
   } catch (err) {
-    res.status(400).json({ message: 'Invalid Token' });
+    if (err.name === 'TokenExpiredError') {
+      return res.status(401).json({ message: 'Session expired. Please log in again.' });
+    }
+    return res.status(401).json({ message: 'Invalid authentication token. Please log in again.' });
   }
 };
 
-module.exports = verifyToken;
+module.exports = verifyToken;

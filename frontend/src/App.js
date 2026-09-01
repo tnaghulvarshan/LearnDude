@@ -28,15 +28,15 @@ function App() {
             <Route path='/' element={<Home />} />
             <Route path='/login' element={<Login />} />
             <Route path='/signup' element={<Signup />} />
-            <Route path='/upload' element={<Upload />} />
-            <Route path='/tests' element={<Tests />} />
-            <Route path='/modules' element={<Modules />} />
-            <Route path="/document/:id" element={<DocumentView />} />
-           <Route path="/document/:id/quiz" element={<Quiz />} />
-            {/* Protected Dashboard */}
-            <Route element={<PrivateRoute />}> 
-            </Route>
 
+            {/* Protected Routes (Require Student Login) */}
+            <Route element={<PrivateRoute />}> 
+              <Route path='/upload' element={<Upload />} />
+              <Route path='/tests' element={<Tests />} />
+              <Route path='/modules' element={<Modules />} />
+              <Route path="/document/:id" element={<DocumentView />} />
+              <Route path="/document/:id/quiz" element={<Quiz />} />
+            </Route>
           </Routes>
         </div>
       </Router>

@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { useParams, useNavigate } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import DocumentChat from './DocumentChat';
 
 const DocumentView = () => {
@@ -38,82 +40,52 @@ const DocumentView = () => {
     fetchDocument();
   }, [id, apiUrl]);
 
-  // --- 1. Parser: Split by [HEADER] tag and clean side headings ---
-  const parseTopics = (htmlContent) => {
-    if (!htmlContent) return [];
+  // --- 1. Parser: Cleanly split notes into structured topic cards ---
+  const parseTopics = (text) => {
+    if (!text) return [];
     
-    let clean = htmlContent
+    let clean = text
       .replace(/```json/g, '')
       .replace(/```/g, '')
       .replace(/<h3>/g, '')
       .replace(/<\/h3>/g, '')
-      .replace(/Dis\s+Advantages/gi, 'Disadvantages')
-      .replace(/Dis\s*\n\s*Advantages/gi, 'Disadvantages');
+      .trim();
 
-    const parts = clean.split('[HEADER]');
+    let parts = clean.split(/\[HEADER\]/i);
+    if (parts.length <= 1) {
+      parts = clean.split(/(?=^#{1,3}\s+|^\d+\.\s+[A-Z])/m);
+    }
+
     const topics = [];
 
-    parts.forEach((part) => {
-      if (!part.trim()) return;
+    parts.forEach((part, idx) => {
+      const trimmed = part.trim();
+      if (!trimmed) return;
 
-      let splitIndex = part.indexOf('\n');
-      if (splitIndex === -1) splitIndex = part.indexOf('</b>');
-      if (splitIndex === -1) splitIndex = 50;
+      const lines = trimmed.split('\n');
+      let title = lines[0]
+        .replace(/^#{1,4}\s*/, '')
+        .replace(/\[HEADER\]/gi, '')
+        .replace(/:/g, '')
+        .trim();
+      
+      let body = lines.slice(1).join('\n').trim();
 
-      let title = part.substring(0, splitIndex).replace(/:/g, '').trim();
-      let body = part.substring(splitIndex).trim();
-
-      // Fix split headers like Dis\nAdvantages
-      body = body.replace(/Dis\s*\n\s*Advantages/gi, 'Disadvantages:');
-      body = body.replace(/Dis\s+Advantages/gi, 'Disadvantages:');
-
-      // Side headings to style (sorted from longest to shortest to prevent partial matching)
-      const sideHeadings = [
-        "How It Works / Key Functions:",
-        "How It Works / Key Functions",
-        "Key Logic/Steps:",
-        "Key Logic/Steps",
-        "Key Characteristics:",
-        "Key Characteristics",
-        "Applications / Protocols:",
-        "Applications / Protocols",
-        "Advantages & Limitations:",
-        "Advantages & Limitations",
-        "Disadvantages:",
-        "Disadvantages",
-        "Advantages:",
-        "Advantages",
-        "Applications:",
-        "Applications",
-        "Complexity:",
-        "Complexity",
-        "Concept:",
-        "Concept"
-      ];
-
-      sideHeadings.forEach(heading => {
-        const escaped = heading.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const regex = new RegExp(`(\\*\\*|<b>)?${escaped}(\\*\\*|<\\/b>)?`, 'gi');
-        const labelText = heading.replace(':', '').trim();
-        body = body.replace(regex, `<div class="mt-3 mb-2"><span class="badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25 px-2 py-1 fw-semibold">${labelText}</span></div>`);
-      });
-
-      // Format bullet lines nicely
-      body = body
-        .split('\n')
-        .map(line => {
-          const trimmed = line.trim();
-          if (trimmed.startsWith('- ') || trimmed.startsWith('* ') || trimmed.startsWith('• ')) {
-            return `<div class="d-flex align-items-start my-1"><span class="text-primary me-2 fw-bold">&bull;</span><span>${trimmed.substring(2)}</span></div>`;
-          }
-          return line;
-        })
-        .join('\n');
-
-      if (title.length > 100) {
-        body = title + body;
-        title = "Introduction";
+      if (!body && lines.length === 1) {
+        body = title;
+        title = `Topic ${idx + 1}`;
       }
+
+      if (title.length > 90) {
+        body = title + '\n\n' + body;
+        title = `Key Concept ${idx + 1}`;
+      }
+
+      // Convert clean side-headings only at the start of lines into markdown h4
+      body = body
+        .replace(/^-\s*\*\*(Concept|What is it\??|How It Works|Key Functions|How It Works \/ Key Functions|Key Logic\/Steps|Key Characteristics|Applications|Applications \/ Protocols|Advantages & Limitations|Advantages|Disadvantages|Limitations|Complexity)\*\*:\s*/gim, '#### $1\n')
+        .replace(/^\*\*(Concept|What is it\??|How It Works|Key Functions|How It Works \/ Key Functions|Key Logic\/Steps|Key Characteristics|Applications|Applications \/ Protocols|Advantages & Limitations|Advantages|Disadvantages|Limitations|Complexity)\*\*:\s*/gim, '#### $1\n')
+        .replace(/^(Concept|What is it\??|How It Works|Key Functions|How It Works \/ Key Functions|Key Logic\/Steps|Key Characteristics|Applications|Applications \/ Protocols|Advantages & Limitations|Advantages|Disadvantages|Limitations|Complexity):\s*/gim, '#### $1\n');
 
       topics.push({ title, body });
     });
@@ -171,6 +143,24 @@ const DocumentView = () => {
     }
   };
 
+  // --- Handle Document Delete ---
+  const handleDeleteDocument = async () => {
+    if (!window.confirm(`Are you sure you want to delete "${docTitle}"? This will remove all notes, Pinecone vector embeddings, and conversation history.`)) {
+      return;
+    }
+    const toastId = toast.loading('Deleting document and vector embeddings...');
+    try {
+      const token = localStorage.getItem('token');
+      await axios.delete(`${apiUrl}/api/docs/${id}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      toast.success('Document and vector embeddings deleted!', { id: toastId });
+      navigate('/modules');
+    } catch (err) {
+      toast.error('Failed to delete document', { id: toastId });
+    }
+  };
+
   if (loading) {
     return (
       <div className="d-flex justify-content-center align-items-center mt-5 pt-5">
@@ -182,43 +172,36 @@ const DocumentView = () => {
   if (!document) return <div className="text-center mt-5">Document not found</div>;
 
   const topics = parseTopics(document.textPreview);
-  const docTitle = document.originalName?.replace(/\.[^/.]+$/, '');
+  const docTitle = document.title || document.originalName?.replace(/\.[^/.]+$/, '');
 
   return (
     <div className="container py-4" style={{ minHeight: '100vh' }}>
       
       {/* Custom Styles */}
       <style>{`
-        .step-label {
-          color: #0d6efd;
-          font-weight: 800;
-          text-transform: uppercase;
-          font-size: 0.85rem;
-          letter-spacing: 1px;
-          background: #e7f1ff;
-          padding: 4px 8px;
-          border-radius: 4px;
-          display: inline-block;
-          margin-bottom: 8px;
-          margin-top: 8px;
-        }
         .topic-card {
-          transition: transform 0.2s;
+          transition: transform 0.2s, box-shadow 0.2s;
         }
         .topic-card:hover {
           transform: translateY(-2px);
-        }
-        .topic-body {
-          color: #495057;
-        }
-        .nav-pills .nav-link.active {
-          background-color: #212529 !important;
-          color: #ffffff !important;
-          font-weight: 600;
+          box-shadow: 0 8px 24px rgba(0,0,0,0.06) !important;
         }
         .nav-pills .nav-link {
-          color: #495057;
-          font-weight: 500;
+          color: #64748b;
+          font-weight: 600;
+          font-size: 0.94rem;
+          padding: 10px 16px;
+          border-radius: 12px;
+          transition: all 0.2s ease;
+        }
+        .nav-pills .nav-link:hover {
+          color: #0f172a;
+          background-color: #f1f5f9;
+        }
+        .nav-pills .nav-link.active {
+          background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%) !important;
+          color: #ffffff !important;
+          box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
         }
       `}</style>
 
@@ -226,21 +209,26 @@ const DocumentView = () => {
       <div className="mb-4">
         <div className="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
           <div>
-            <div className="d-flex align-items-center gap-2 mb-1">
+            <div className="d-flex align-items-center gap-2 mb-1 flex-wrap">
               <span className="badge bg-danger bg-opacity-10 text-danger px-2 py-1 fw-bold">PDF</span>
+              {document.fileSizeFormatted && (
+                <span className="badge bg-light text-muted border px-2 py-1">
+                  {document.fileSizeFormatted}
+                </span>
+              )}
               <span className="badge bg-light text-muted border px-2 py-1">
                 {document.pageCount || 1} {document.pageCount === 1 ? 'page' : 'pages'}
               </span>
-              {document.chunkCount > 0 && (
+              {(document.totalChunks > 0 || document.chunkCount > 0) && (
                 <span className="badge bg-primary bg-opacity-10 text-primary px-2 py-1">
-                  <i className="bi bi-cpu me-1"></i>{document.chunkCount} RAG Chunks
+                  <i className="bi bi-cpu me-1"></i>{document.totalChunks || document.chunkCount} RAG Chunks
                 </span>
               )}
             </div>
             <h2 className="fw-bold text-dark mb-0">{docTitle}</h2>
           </div>
 
-          <div className="d-flex gap-2">
+          <div className="d-flex gap-2 align-items-center flex-wrap">
             <button 
               onClick={() => navigate('/modules')} 
               className="btn btn-outline-secondary btn-sm rounded-pill px-3"
@@ -252,6 +240,13 @@ const DocumentView = () => {
               className="btn btn-dark btn-sm rounded-pill px-3"
             >
               <i className="bi bi-plus-lg me-1"></i> New PDF
+            </button>
+            <button 
+              onClick={handleDeleteDocument} 
+              className="btn btn-outline-danger btn-sm rounded-pill px-3"
+              title="Delete this document and all Pinecone vectors"
+            >
+              <i className="bi bi-trash3 me-1"></i> Delete
             </button>
           </div>
         </div>
@@ -310,18 +305,25 @@ const DocumentView = () => {
           <div className="col-lg-10">
             
             {/* Quick Summary Banner */}
-            <div className="card border-0 shadow-sm rounded-4 mb-4 bg-primary text-white">
-              <div className="card-body p-4">
-                <div className="d-flex align-items-center justify-content-between mb-2">
-                  <h5 className="fw-bold mb-0"><i className="bi bi-stars me-2"></i>Executive Summary</h5>
+            <div 
+              className="card border-0 shadow-sm rounded-4 mb-4 text-white overflow-hidden text-start"
+              style={{ background: 'linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%)' }}
+            >
+              <div className="card-body p-4 text-start">
+                <div className="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-2">
+                  <div className="d-flex align-items-center gap-2">
+                    <span className="badge bg-white text-dark rounded-pill px-3 py-1.5 fw-semibold">
+                      <i className="bi bi-stars  text-warning me-1.5"></i> Executive Summary
+                    </span>
+                  </div>
                   <button 
                     onClick={() => setActiveTab('chat')} 
-                    className="btn btn-sm btn-light rounded-pill px-3 fw-semibold text-primary"
+                    className="btn btn-sm btn-white bg-white rounded-pill px-3.5 py-1.5 fw-semibold text-primary shadow-sm"
                   >
-                    Ask Questions <i className="bi bi-arrow-right ms-1"></i>
+                    Ask AI Tutor <i className="bi bi-arrow-right ms-1"></i>
                   </button>
                 </div>
-                <p className="mb-0 opacity-90" style={{ lineHeight: '1.7' }}>
+                <p className="mb-0 text-white opacity-95 text-start" style={{ lineHeight: '1.75', fontSize: '1.02rem' }}>
                   {document.summary || "No summary available."}
                 </p>
               </div>
@@ -329,31 +331,68 @@ const DocumentView = () => {
 
             {/* Topics Heading */}
             <div className="d-flex justify-content-between align-items-center mb-3">
-              <h5 className="text-muted fw-bold text-uppercase small tracking-wide mb-0">
-                Exam Cheat Sheet Topics ({topics.length})
-              </h5>
-              <small className="text-muted">Structured for quick exam review</small>
+              <h6 className="text-secondary fw-bold text-uppercase small tracking-wide mb-0">
+                <i className="bi bi-journal-text text-primary me-2"></i>Exam Cheat Sheet Topics ({topics.length})
+              </h6>
+              <span className="badge bg-light text-muted border rounded-pill px-3 py-1 fw-normal">
+                Structured for quick exam review
+              </span>
             </div>
             
             {/* Topic Cards */}
             {topics.map((topic, index) => (
-              <div key={index} className="card topic-card border-0 shadow-sm rounded-4 mb-4 overflow-hidden">
-                <div className="card-header bg-white border-0 p-4 pb-0 d-flex align-items-center">
+              <div key={index} className="card topic-card border border-light-subtle shadow-sm rounded-4 mb-4 overflow-hidden text-start">
+                <div className="card-header bg-white border-0 p-4 pb-2 d-flex align-items-center">
                   <div 
-                    className="bg-light rounded-circle d-flex align-items-center justify-content-center me-3" 
-                    style={{ width: '45px', height: '45px', minWidth: '45px' }}
+                    className="bg-primary bg-opacity-10 text-primary rounded-3 d-flex align-items-center justify-content-center me-3 fw-bold fs-6" 
+                    style={{ width: '38px', height: '38px', minWidth: '38px' }}
                   >
-                    <span className="fw-bold text-primary">{index + 1}</span>
+                    {index + 1}
                   </div>
                   <h5 className="fw-bold text-dark mb-0">{topic.title}</h5>
                 </div>
 
-                <div className="card-body p-4 pt-2">
-                  <div 
-                    className="topic-body"
-                    style={{ lineHeight: '1.8', fontSize: '1.05rem' }}
-                    dangerouslySetInnerHTML={{ __html: topic.body }} 
-                  />
+                <div className="card-body p-4 pt-2 text-start">
+                  <div className="topic-body text-start" style={{ fontSize: '0.98rem' }}>
+                    <ReactMarkdown
+                      remarkPlugins={[remarkGfm]}
+                      components={{
+                        h4: ({ children }) => (
+                          <div className="mt-3 mb-2 text-start">
+                            <span 
+                              className="badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25 px-2.5 py-1.5 fw-semibold rounded-pill"
+                              style={{ fontSize: '0.82rem', letterSpacing: '0.2px' }}
+                            >
+                              {children}
+                            </span>
+                          </div>
+                        ),
+                        p: ({ children }) => (
+                          <p className="mb-2 text-dark text-start" style={{ lineHeight: '1.75', color: '#334155' }}>
+                            {children}
+                          </p>
+                        ),
+                        ul: ({ children }) => (
+                          <ul className="ps-3 mb-2 text-start" style={{ lineHeight: '1.75', color: '#334155' }}>
+                            {children}
+                          </ul>
+                        ),
+                        ol: ({ children }) => (
+                          <ol className="ps-3 mb-2 text-start" style={{ lineHeight: '1.75', color: '#334155' }}>
+                            {children}
+                          </ol>
+                        ),
+                        li: ({ children }) => (
+                          <li className="mb-1.5 text-start">{children}</li>
+                        ),
+                        strong: ({ children }) => (
+                          <strong className="text-dark fw-bold">{children}</strong>
+                        )
+                      }}
+                    >
+                      {topic.body}
+                    </ReactMarkdown>
+                  </div>
                 </div>
               </div>
             ))}
@@ -481,34 +520,50 @@ const DocumentView = () => {
       {activeTab === 'overview' && (
         <div className="row justify-content-center">
           <div className="col-lg-8">
-            <div className="card border-0 shadow-sm rounded-4 p-4">
-              <h5 className="fw-bold mb-4">Document Details &amp; Vector Index Status</h5>
+            <div className="card border-0 shadow-sm rounded-4 p-4 mb-4">
+              <h5 className="fw-bold mb-4 d-flex align-items-center gap-2">
+                <i className="bi bi-info-circle text-primary"></i> Document Metadata &amp; Vector Index Details
+              </h5>
               
               <ul className="list-group list-group-flush mb-4">
                 <li className="list-group-item d-flex justify-content-between align-items-center py-3">
-                  <span className="text-muted">Document Name</span>
-                  <span className="fw-semibold text-dark">{document.originalName}</span>
+                  <span className="text-muted">Document Title</span>
+                  <span className="fw-semibold text-dark">{docTitle}</span>
+                </li>
+                <li className="list-group-item d-flex justify-content-between align-items-center py-3">
+                  <span className="text-muted">File Name</span>
+                  <span className="fw-semibold text-dark text-truncate" style={{ maxWidth: '280px' }}>{document.originalName}</span>
+                </li>
+                <li className="list-group-item d-flex justify-content-between align-items-center py-3">
+                  <span className="text-muted">File Size</span>
+                  <span className="fw-semibold text-dark">{document.fileSizeFormatted || (document.fileSize ? `${Math.round(document.fileSize / 1024)} KB` : 'N/A')}</span>
                 </li>
                 <li className="list-group-item d-flex justify-content-between align-items-center py-3">
                   <span className="text-muted">Total Pages</span>
-                  <span className="fw-semibold text-dark">{document.pageCount || 1}</span>
+                  <span className="fw-semibold text-dark">{document.pageCount || 1} pages</span>
                 </li>
                 <li className="list-group-item d-flex justify-content-between align-items-center py-3">
-                  <span className="text-muted">RAG Vector Chunks</span>
-                  <span className="badge bg-primary bg-opacity-10 text-primary fs-6">
-                    {document.chunkCount || 0} Chunks
+                  <span className="text-muted">Pinecone Vector Chunks</span>
+                  <span className="badge bg-primary bg-opacity-10 text-primary fs-6 px-3 py-2">
+                    <i className="bi bi-cpu me-1"></i>{document.totalChunks || document.chunkCount || 0} Chunks
                   </span>
                 </li>
                 <li className="list-group-item d-flex justify-content-between align-items-center py-3">
-                  <span className="text-muted">Embedding Status</span>
-                  <span className="badge bg-success bg-opacity-10 text-success fs-6">
-                    {document.processingStatus?.embeddings || 'completed'}
-                  </span>
+                  <span className="text-muted">Vector Store</span>
+                  <span className="fw-semibold text-dark">Pinecone (`rag-index`, 1024-D BGE)</span>
                 </li>
                 <li className="list-group-item d-flex justify-content-between align-items-center py-3">
-                  <span className="text-muted">Uploaded On</span>
-                  <span className="fw-semibold text-dark">
-                    {new Date(document.createdAt).toLocaleDateString()}
+                  <span className="text-muted">Upload Date</span>
+                  <span className="fw-semibold text-muted small">{document.createdAt ? new Date(document.createdAt).toLocaleString() : 'N/A'}</span>
+                </li>
+                <li className="list-group-item d-flex justify-content-between align-items-center py-3">
+                  <span className="text-muted">Last Updated</span>
+                  <span className="fw-semibold text-muted small">{document.updatedAt ? new Date(document.updatedAt).toLocaleString() : 'N/A'}</span>
+                </li>
+                <li className="list-group-item d-flex justify-content-between align-items-center py-3">
+                  <span className="text-muted">Index Status</span>
+                  <span className="badge bg-success bg-opacity-10 text-success fs-6 px-3 py-2">
+                    <i className="bi bi-check-circle-fill me-1"></i>{document.processingStatus?.embeddings || 'completed'}
                   </span>
                 </li>
               </ul>

@@ -41,11 +41,23 @@ exports.uploadDocument = async (req, res) => {
     const extractedText = extractionResult.fullText || aiResult.extractedText || '';
 
     // 4. Create Initial Database Record
+    const rawSize = req.file.size || fileBuffer.length;
+    const formattedSize = rawSize > 1024 * 1024
+      ? `${(rawSize / (1024 * 1024)).toFixed(1)} MB`
+      : `${Math.round(rawSize / 1024)} KB`;
+
+    const docTitle = req.file.originalname.replace(/\.[^/.]+$/, '');
+
     const newDoc = new Document({
       user: userId,
       originalName: req.file.originalname,
+      title: docTitle,
       fileType: req.file.mimetype,
+      fileSize: rawSize,
+      fileSizeFormatted: formattedSize,
       pageCount: extractionResult.numPages || 1,
+      totalChunks: 0,
+      chunkCount: 0,
       extractedText: extractedText,
       summary: aiResult.summary,
       keywords: aiResult.keywords,
@@ -60,7 +72,7 @@ exports.uploadDocument = async (req, res) => {
 
     await newDoc.save();
 
-    // 5. Ingestion Pipeline: Semantic Chunking & Vector Embeddings
+    // 5. Ingestion Pipeline: Semantic Chunking & Pinecone Vector Embeddings
     try {
       const pages = extractionResult.pages && extractionResult.pages.length > 0
         ? extractionResult.pages
@@ -83,10 +95,13 @@ exports.uploadDocument = async (req, res) => {
           chunksWithEmbeddings
         });
 
+        newDoc.totalChunks = storedCount;
         newDoc.chunkCount = storedCount;
         newDoc.processingStatus.embeddings = 'completed';
         newDoc.processingStatus.status = 'completed';
       } else {
+        newDoc.totalChunks = 0;
+        newDoc.chunkCount = 0;
         newDoc.processingStatus.embeddings = 'completed';
         newDoc.processingStatus.status = 'completed';
       }

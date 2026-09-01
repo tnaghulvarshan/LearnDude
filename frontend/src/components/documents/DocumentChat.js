@@ -6,11 +6,10 @@ import remarkGfm from 'remark-gfm';
 import SourceCard from './SourceCard';
 
 const STARTER_PROMPTS = [
-  "Explain the main concepts in this chapter.",
-  "What are the most important exam topics?",
-  "Explain this document in simple language.",
-  "What should I revise first?",
-  "Give me 5 likely viva questions with answers."
+  { label: "Explain Main Concepts", prompt: "Explain the main concepts in this chapter in clear detail with examples." },
+  { label: "Top Exam Topics", prompt: "What are the most important exam questions and topics from this document?" },
+  { label: "Simple Summary", prompt: "Explain this document in simple, easy-to-understand language." },
+  { label: "Viva / Oral Prep", prompt: "Give me 5 likely viva / oral examination questions with answers." }
 ];
 
 const DocumentChat = ({ documentId, documentTitle }) => {
@@ -37,11 +36,10 @@ const DocumentChat = ({ documentId, documentTitle }) => {
           setMessages(res.data.conversation.messages);
           setConversationId(res.data.conversation._id);
         } else {
-          // Default Welcome Message
           setMessages([
             {
               role: 'assistant',
-              content: `Hello! I am your **LearnDude AI Tutor** for **${documentTitle || 'this document'}**.\n\nAsk me any question, request concept explanations, or ask for exam revision tips grounded directly in your study notes!`,
+              content: `Hello! I am your **LearnDude AI Tutor** for **${documentTitle || 'this document'}**.\n\nAsk me any concept explanation, request exam tips, or ask for clarifications grounded directly in your uploaded study material!`,
               sources: [],
               timestamp: new Date()
             }
@@ -127,7 +125,7 @@ const DocumentChat = ({ documentId, documentTitle }) => {
     }
   };
 
-  // 4. Handle Keydown (Enter to send, Shift+Enter for newline)
+  // 4. Handle Keydown
   const handleKeyDown = (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
@@ -158,175 +156,213 @@ const DocumentChat = ({ documentId, documentTitle }) => {
     }
   };
 
+  // Helper to format inline citations like [Page 1 - ...] nicely
+  const formatAssistantContent = (rawText) => {
+    if (!rawText) return '';
+    return rawText;
+  };
+
   if (loadingHistory) {
     return (
-      <div className="text-center py-5">
-        <div className="spinner-border text-primary" role="status"></div>
-        <p className="mt-2 text-muted small">Loading AI Tutor Session...</p>
+      <div className="card border-0 shadow-sm rounded-4 p-5 text-center bg-white">
+        <div className="spinner-border text-primary mx-auto mb-3" role="status"></div>
+        <h6 className="fw-semibold text-dark mb-1">Loading AI Tutor Session...</h6>
+        <p className="text-muted small mb-0">Connecting to Pinecone vector store &amp; model</p>
       </div>
     );
   }
 
   return (
-    <div className="card border-0 shadow-sm rounded-4 overflow-hidden" style={{ minHeight: '650px' }}>
+    <div className="card border-0 shadow-sm rounded-4 overflow-hidden bg-white" style={{ minHeight: '680px' }}>
       
-      {/* Chat Header */}
-      <div className="card-header bg-white border-bottom p-3 d-flex justify-content-between align-items-center">
-        <div className="d-flex align-items-center gap-2">
-          <div className="bg-primary text-white rounded-circle d-flex align-items-center justify-content-center shadow-sm" style={{ width: '38px', height: '38px' }}>
+      {/* 1. CHAT HEADER */}
+      <div className="card-header bg-white border-bottom px-4 py-3 d-flex justify-content-between align-items-center">
+        <div className="d-flex align-items-center gap-3">
+          <div 
+            className="text-white rounded-3 d-flex align-items-center justify-content-center shadow-sm" 
+            style={{ width: '42px', height: '42px', background: 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)' }}
+          >
             <i className="bi bi-robot fs-5"></i>
           </div>
           <div>
-            <h6 className="fw-bold mb-0 text-dark">Ask LearnDude AI Tutor</h6>
-            <small className="text-success d-flex align-items-center gap-1">
-              <span className="badge bg-success rounded-pill" style={{ width: '8px', height: '8px', padding: 0 }}></span>
-              Grounded in Study Material
+            <div className="d-flex align-items-center gap-2">
+              <h6 className="fw-bold mb-0 text-dark">LearnDude AI Tutor</h6>
+              <span className="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 rounded-pill px-2.5 py-0.5" style={{ fontSize: '0.72rem' }}>
+                <i className="bi bi-shield-check me-1"></i>Grounded
+              </span>
+            </div>
+            <small className="text-muted d-block text-truncate" style={{ maxWidth: '380px' }}>
+              Document: {documentTitle}
             </small>
           </div>
         </div>
 
         <button 
           onClick={handleClearHistory} 
-          className="btn btn-sm btn-outline-secondary rounded-pill px-3"
-          title="Clear Conversation"
+          className="btn btn-sm btn-outline-secondary rounded-pill px-3 py-1 text-nowrap"
+          title="Clear Conversation History"
         >
-          <i className="bi bi-trash3 me-1"></i> Clear
+          <i className="bi bi-trash3 me-1.5"></i> Clear Chat
         </button>
       </div>
 
-      {/* Message Stream */}
-      <div className="card-body p-4 overflow-auto" style={{ height: '480px', background: '#f8fafc' }}>
+      {/* 2. CHAT MESSAGE STREAM */}
+      <div 
+        className="card-body p-4 overflow-auto text-start" 
+        style={{ height: '520px', background: '#f8fafc' }}
+      >
         
-        {/* Starter Prompt Pills if short history */}
+        {/* Starter Suggestion Pills if Conversation is fresh */}
         {messages.length <= 1 && (
-          <div className="mb-4">
-            <p className="text-muted small fw-semibold mb-2">
-              <i className="bi bi-stars text-warning me-1"></i> Suggested Questions to get started:
+          <div className="mb-4 p-3.5 bg-white rounded-4 border shadow-sm">
+            <p className="text-dark small fw-bold mb-2.5 d-flex align-items-center gap-1.5">
+              <i className="bi bi-stars text-warning"></i> Quick prompts to explore this document:
             </p>
-            <div className="d-flex flex-wrap gap-2">
-              {STARTER_PROMPTS.map((prompt, index) => (
-                <button
-                  key={index}
-                  onClick={() => handleSend(prompt)}
-                  disabled={loading}
-                  className="btn btn-outline-primary btn-sm rounded-pill text-start shadow-sm bg-white"
-                  style={{ fontSize: '0.85rem' }}
-                >
-                  {prompt}
-                </button>
+            <div className="row g-2">
+              {STARTER_PROMPTS.map((item, index) => (
+                <div key={index} className="col-sm-6">
+                  <button
+                    onClick={() => handleSend(item.prompt)}
+                    disabled={loading}
+                    className="btn btn-light btn-sm w-100 rounded-3 text-start p-2.5 border text-dark fw-medium shadow-none d-flex align-items-center justify-content-between hover-lift"
+                    style={{ fontSize: '0.85rem', background: '#ffffff' }}
+                  >
+                    <span>{item.label}</span>
+                    <i className="bi bi-arrow-right-short text-primary fs-5"></i>
+                  </button>
+                </div>
               ))}
             </div>
           </div>
         )}
 
-        {/* Messages */}
+        {/* Render Conversation Messages */}
         {messages.map((msg, index) => {
           const isUser = msg.role === 'user';
 
           return (
             <div 
               key={index} 
-              className={`d-flex mb-3 ${isUser ? 'justify-content-end' : 'justify-content-start'}`}
+              className={`d-flex mb-4 ${isUser ? 'justify-content-end' : 'justify-content-start'}`}
             >
+              {/* Tutor Avatar */}
               {!isUser && (
                 <div 
-                  className="bg-primary text-white rounded-circle d-flex align-items-center justify-content-center me-2 flex-shrink-0 shadow-sm"
-                  style={{ width: '34px', height: '34px', marginTop: '2px' }}
+                  className="rounded-circle d-flex align-items-center justify-content-center me-3 flex-shrink-0 shadow-sm text-white"
+                  style={{ width: '38px', height: '38px', background: 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)', marginTop: '2px' }}
                 >
                   <i className="bi bi-robot small"></i>
                 </div>
               )}
 
+              {/* Message Bubble Card */}
               <div 
-                className={`p-3 rounded-4 shadow-sm ${
-                  isUser 
-                    ? 'bg-dark text-white' 
-                    : msg.isError 
-                      ? 'bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25' 
-                      : 'bg-white text-dark border'
-                }`}
-                style={{ maxWidth: '85%', lineHeight: '1.65' }}
+                className="text-start shadow-sm"
+                style={{ 
+                  maxWidth: isUser ? '75%' : '88%',
+                  borderRadius: isUser ? '20px 20px 4px 20px' : '4px 20px 20px 20px',
+                  padding: isUser ? '12px 18px' : '20px 24px',
+                  background: isUser 
+                    ? 'linear-gradient(135deg, #1e293b 0%, #0f172a 100%)' 
+                    : '#ffffff',
+                  color: isUser ? '#ffffff' : '#1e293b',
+                  border: isUser ? 'none' : '1px solid #e2e8f0'
+                }}
               >
-                {/* Render Rich Markdown */}
-                <div className="markdown-chat-content" style={{ fontSize: '0.94rem' }}>
-                  {isUser ? (
-                    <div style={{ whiteSpace: 'pre-wrap' }}>{msg.content}</div>
-                  ) : (
+                {/* User Text */}
+                {isUser ? (
+                  <div style={{ whiteSpace: 'pre-wrap', fontSize: '0.96rem', lineHeight: '1.6' }}>
+                    {msg.content}
+                  </div>
+                ) : (
+                  /* Assistant Markdown */
+                  <div className="markdown-tutor-content text-start" style={{ fontSize: '0.96rem', lineHeight: '1.75' }}>
                     <ReactMarkdown
                       remarkPlugins={[remarkGfm]}
                       components={{
-                        h1: ({ node, children, ...props }) => <h5 className="fw-bold mt-2 mb-2 text-primary" {...props}>{children}</h5>,
-                        h2: ({ node, children, ...props }) => <h6 className="fw-bold mt-2 mb-2 text-primary" {...props}>{children}</h6>,
-                        h3: ({ node, children, ...props }) => <h6 className="fw-bold mt-2 mb-1 text-dark" {...props}>{children}</h6>,
-                        h4: ({ node, children, ...props }) => <h6 className="fw-bold mt-2 mb-1 text-dark" {...props}>{children}</h6>,
-                        p: ({ node, ...props }) => <p className="mb-2" {...props} />,
-                        ul: ({ node, ...props }) => <ul className="ps-3 mb-2" {...props} />,
-                        ol: ({ node, ...props }) => <ol className="ps-3 mb-2" {...props} />,
-                        li: ({ node, ...props }) => <li className="mb-1" {...props} />,
-                        blockquote: ({ node, ...props }) => (
-                          <blockquote className="border-start border-3 border-primary ps-3 my-2 text-muted fst-italic" {...props} />
+                        h1: ({ children }) => <h5 className="fw-bold mt-2 mb-2.5 text-primary text-start border-bottom pb-1">{children}</h5>,
+                        h2: ({ children }) => <h6 className="fw-bold mt-2.5 mb-2 text-primary text-start">{children}</h6>,
+                        h3: ({ children }) => <h6 className="fw-bold mt-3 mb-2 text-dark text-start" style={{ color: '#0f172a' }}>{children}</h6>,
+                        h4: ({ children }) => <h6 className="fw-bold mt-2.5 mb-1.5 text-dark text-start">{children}</h6>,
+                        p: ({ children }) => <p className="mb-2.5 text-start" style={{ color: '#334155' }}>{children}</p>,
+                        ul: ({ children }) => <ul className="ps-0 mb-3 list-unstyled d-flex flex-column gap-2 text-start">{children}</ul>,
+                        ol: ({ children }) => <ol className="ps-3 mb-3 text-start" style={{ color: '#334155' }}>{children}</ol>,
+                        li: ({ children }) => (
+                          <li className="d-flex align-items-start gap-2.5 p-2 rounded-3 text-start" style={{ background: '#f8fafc', border: '1px solid #f1f5f9' }}>
+                            <span className="text-primary mt-1 fw-bold" style={{ fontSize: '0.75rem' }}>&#9679;</span>
+                            <div className="flex-grow-1" style={{ color: '#334155' }}>{children}</div>
+                          </li>
                         ),
-                        code: ({ node, inline, ...props }) =>
+                        strong: ({ children }) => <strong className="fw-bold text-dark">{children}</strong>,
+                        blockquote: ({ children }) => (
+                          <blockquote className="border-start border-3 border-primary ps-3 my-2 text-muted fst-italic text-start">
+                            {children}
+                          </blockquote>
+                        ),
+                        code: ({ inline, children }) =>
                           inline ? (
-                            <code className="bg-light px-1 py-0.5 rounded text-danger small" {...props} />
+                            <code className="bg-light px-1.5 py-0.5 rounded text-danger small">{children}</code>
                           ) : (
-                            <pre className="bg-light p-2 rounded small overflow-auto">
-                              <code {...props} />
+                            <pre className="bg-dark text-light p-3 rounded-3 small overflow-auto my-2 text-start">
+                              <code>{children}</code>
                             </pre>
                           ),
-                        table: ({ node, ...props }) => (
+                        table: ({ children }) => (
                           <div className="table-responsive my-2">
-                            <table className="table table-sm table-bordered table-striped mb-0 small" {...props} />
+                            <table className="table table-sm table-bordered table-striped mb-0 small text-start">{children}</table>
                           </div>
-                        ),
-                        th: ({ node, ...props }) => <th className="bg-light fw-bold" {...props} />,
-                        td: ({ node, ...props }) => <td {...props} />
+                        )
                       }}
                     >
-                      {msg.content}
+                      {formatAssistantContent(msg.content)}
                     </ReactMarkdown>
-                  )}
-                </div>
+                  </div>
+                )}
 
-                {/* Sources & Citations */}
-                {msg.sources && msg.sources.length > 0 && (
-                  <div className="mt-3 pt-2 border-top">
-                    <p className="text-muted small fw-bold mb-2 d-flex align-items-center gap-1">
-                      <i className="bi bi-bookmark-check-fill text-primary"></i> Verified Sources ({msg.sources.length}):
-                    </p>
-                    <div className="d-flex flex-column gap-1">
+                {/* Sources & Citations Box */}
+                {!isUser && msg.sources && msg.sources.length > 0 && (
+                  <div className="mt-3.5 pt-3 border-top text-start">
+                    <div className="d-flex align-items-center justify-content-between mb-2">
+                      <span className="text-muted small fw-bold d-flex align-items-center gap-1.5">
+                        <i className="bi bi-bookmark-check-fill text-primary"></i> Verified Source Citations ({msg.sources.length})
+                      </span>
+                    </div>
+                    <div className="d-flex flex-column gap-1.5">
                       {msg.sources.map((source, sIdx) => (
                         <SourceCard key={sIdx} source={source} index={sIdx} />
                       ))}
                     </div>
                   </div>
                 )}
+
               </div>
 
+              {/* User Avatar */}
               {isUser && (
                 <div 
-                  className="bg-secondary text-white rounded-circle d-flex align-items-center justify-content-center ms-2 flex-shrink-0 shadow-sm"
-                  style={{ width: '34px', height: '34px', marginTop: '2px' }}
+                  className="rounded-circle d-flex align-items-center justify-content-center ms-3 flex-shrink-0 shadow-sm text-white"
+                  style={{ width: '38px', height: '38px', background: '#1e293b', marginTop: '2px' }}
                 >
-                  <i className="bi bi-person small"></i>
+                  <i className="bi bi-person-fill small"></i>
                 </div>
               )}
+
             </div>
           );
         })}
 
-        {/* Loading Indicator */}
+        {/* Live Loading Indicator */}
         {loading && (
-          <div className="d-flex justify-content-start mb-3">
+          <div className="d-flex justify-content-start mb-3 text-start">
             <div 
-              className="bg-primary text-white rounded-circle d-flex align-items-center justify-content-center me-2 flex-shrink-0 shadow-sm"
-              style={{ width: '34px', height: '34px' }}
+              className="rounded-circle d-flex align-items-center justify-content-center me-3 flex-shrink-0 shadow-sm text-white"
+              style={{ width: '38px', height: '38px', background: 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)' }}
             >
               <i className="bi bi-robot small"></i>
             </div>
-            <div className="p-3 bg-white rounded-4 shadow-sm border text-muted d-flex align-items-center gap-2">
-              <div className="spinner-grow spinner-grow-sm text-primary" role="status"></div>
-              <span className="small fw-semibold">LearnDude is searching notes & generating explanation...</span>
+            <div className="p-3 bg-white rounded-4 shadow-sm border text-muted d-flex align-items-center gap-3">
+              <div className="spinner-border spinner-border-sm text-primary" role="status"></div>
+              <span className="small fw-semibold text-dark">Searching notes in Pinecone &amp; formulating explanation...</span>
             </div>
           </div>
         )}
@@ -334,38 +370,40 @@ const DocumentChat = ({ documentId, documentTitle }) => {
         <div ref={messagesEndRef} />
       </div>
 
-      {/* Input Area */}
-      <div className="card-footer bg-white border-top p-3">
+      {/* 3. INPUT PROMPT BAR */}
+      <div className="card-footer bg-white border-top p-3.5 text-start">
         <form onSubmit={(e) => { e.preventDefault(); handleSend(); }}>
-          <div className="input-group">
+          <div 
+            className="input-group p-1 bg-white border rounded-pill shadow-sm d-flex align-items-center"
+            style={{ borderColor: '#cbd5e1' }}
+          >
             <input
               ref={inputRef}
               type="text"
-              className="form-control border-end-0 py-2 ps-3 rounded-start-pill"
-              placeholder="Ask anything from this study material..."
+              className="form-control border-0 bg-transparent py-2.5 ps-3.5 text-start shadow-none"
+              placeholder="Ask any question about your study material..."
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
               disabled={loading}
+              style={{ fontSize: '0.96rem' }}
             />
             <button
               type="submit"
-              className="btn btn-primary px-4 rounded-end-pill d-flex align-items-center gap-1"
+              className="btn btn-primary rounded-pill px-4 py-2 d-flex align-items-center gap-2 fw-semibold shadow-sm"
               disabled={loading || !input.trim()}
+              style={{ background: 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)' }}
             >
-              <span>Send</span>
-              <i className="bi bi-send-fill ms-1"></i>
+              <span>Ask</span>
+              <i className="bi bi-send-fill small"></i>
             </button>
           </div>
+
+          <div className="d-flex justify-content-between align-items-center mt-2.5 px-3 text-muted small" style={{ fontSize: '0.78rem' }}>
+            <span>Press <kbd className="bg-light text-dark border px-1.5 py-0.5 rounded">Enter</kbd> to send &bull; <kbd className="bg-light text-dark border px-1.5 py-0.5 rounded">Shift + Enter</kbd> for newline</span>
+            <span className="text-success fw-medium"><i className="bi bi-shield-check me-1"></i>100% Grounded in Study Notes</span>
+          </div>
         </form>
-        <div className="d-flex justify-content-between align-items-center mt-2 px-2">
-          <small className="text-muted" style={{ fontSize: '0.75rem' }}>
-            Press <strong>Enter</strong> to send &bull; <strong>Shift+Enter</strong> for newline
-          </small>
-          <small className="text-muted" style={{ fontSize: '0.75rem' }}>
-            <i className="bi bi-shield-check text-success me-1"></i> Grounded AI Tutor &bull; Multi-Provider RAG
-          </small>
-        </div>
       </div>
 
     </div>

@@ -34,6 +34,13 @@ const Upload = () => {
 
     try {
       const token = localStorage.getItem('token');
+      if (!token || token === 'null' || token === 'undefined') {
+        toast.error("Please log in to upload study materials!", { id: toastId });
+        setLoading(false);
+        navigate('/login');
+        return;
+      }
+
       const apiUrl = process.env.REACT_APP_API_URL || 'http://localhost:5000';
 
       setTimeout(() => {
@@ -57,8 +64,14 @@ const Upload = () => {
 
     } catch (error) {
       console.error(error);
-      toast.error(error.response?.data?.message || "Upload failed. Please check file format.", { id: toastId });
+      const errorMsg = error.response?.data?.message || "Upload failed. Please check file format.";
+      toast.error(errorMsg, { id: toastId });
       setLoading(false);
+
+      if (error.response?.status === 401) {
+        localStorage.removeItem('token');
+        setTimeout(() => navigate('/login'), 1500);
+      }
     }
   };
 
